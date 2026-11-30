@@ -1,9 +1,38 @@
-__pycache__/
-*.py[cod]
+
+# Environment variables and secrets
 .env
 .env.*
 !.env.example
 
-ai-service/venv/
+# Python cache
+__pycache__/
+*.py[cod]
+*.pyo
 
+# Python virtual environments
+venv/
+.venv/
+env/
+
+# Node dependencies
+node_modules/
+
+# Build output
+dist/
+dist-ssr/
+build/
+
+# Logs
+*.log
+npm-debug.log*
+
+# IDE and editor files
+.vscode/
+.idea/
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Local test files
 ai-service/rag_test.pdf
