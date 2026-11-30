@@ -17,14 +17,17 @@ import ollama
 import whisper
 import secrets
 
-from rag_service import rag_service
-
 from pydub import AudioSegment
 
 from fastapi import FastAPI, HTTPException, UploadFile, File, Header, Form
 
-# Load environment variables
+# Load environment variables before importing RAG service
+# Load environment variables before importing RAG service
 load_dotenv(dotenv_path=os.path.join(os.path.dirname(__file__), ".env"))
+
+from rag_service import rag_service
+# Load environment variables
+
 
 AI_SERVICE_PORT = int(os.getenv("AI_SERVICE_PORT", 8000))
 OLLAMA_MODEL_NAME = os.getenv("OLLAMA_MODEL_NAME", "qwen2.5:3b")
@@ -416,54 +419,27 @@ async def generate_questions(
 # Audio Transcription API
 
 @app.post("/transcribe")
-async def transcribe_audio(file: UploadFile = File(...)):
-
-    temp_audio_path = None
-
-    try:
-        audio_bytes = await file.read()
-
-        audio_in_memory = io.BytesIO(audio_bytes)
-
-        audio_segment = AudioSegment.from_file(audio_in_memory)
-
-        with tempfile.NamedTemporaryFile(
-            delete=False,
-            suffix=".mp3"
-        ) as tmp:
-
-            temp_audio_path = tmp.name
-
-        audio_segment.export(
-            temp_audio_path,
-            format="mp3"
-        )
-
-        if WHISPER_MODEL is None:
-            raise HTTPException(
-                status_code=503,
-                detail="Whisper Model is not loaded"
-            )
-
-        result = WHISPER_MODEL.transcribe(temp_audio_path)
-
-        return {
-            "transcription": result["text"].strip()
-        }
-
-    except HTTPException:
-        raise
-
-    except Exception as e:
+async def transcribe_audio(
+    file: UploadFile = File(...),
+    x_ai_service_key: str = Header(default="")
+):
+    # Verify backend authentication
+    if not AI_SERVICE_API_KEY:
         raise HTTPException(
             status_code=500,
-            detail=str(e)
+            detail="AI service authentication is not configured."
         )
 
-    finally:
-        if temp_audio_path and os.path.exists(temp_audio_path):
-            os.remove(temp_audio_path)
+    if not x_ai_service_key or not secrets.compare_digest(
+        x_ai_service_key,
+        AI_SERVICE_API_KEY
+    ):
+        raise HTTPException(
+            status_code=401,
+            detail="Unauthorized AI service request."
+        )
 
+    temp_audio_path = None
 
 # Evaluate Candidate Answer
 

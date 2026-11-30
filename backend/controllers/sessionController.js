@@ -7,7 +7,10 @@ import FormData from 'form-data'; // <-- NEW: For sending files to FastAPI
 import path from 'path';
 import mongoose from 'mongoose';
 // URL for the Python AI Microservice (Must match Step 6 setup)
-const AI_SERVICE_URL = 'http://localhost:8000';
+// AI microservice URL (local default; configurable for deployment)
+const AI_SERVICE_URL = (
+    process.env.AI_SERVICE_URL || 'http://localhost:8000'
+).replace(/\/+$/, '');
 
 // Helper function to send an update via Socket.io
 const pushSocketUpdate = (io, userId, sessionId, status, message, session = null) => {
@@ -214,7 +217,10 @@ const evaluateAnswerAsync = async (io, userId, sessionId, questionIndex, audioFi
             const transResponse = await fetch(`${AI_SERVICE_URL}/transcribe`, {
                 method: 'POST',
                 body: formData,
-                headers: formData.getHeaders(),
+                headers: {
+                    ...formData.getHeaders(),
+                    'x-ai-service-key': process.env.AI_SERVICE_API_KEY
+                },
             });
 
             if (!transResponse.ok) throw new Error('Transcription service failed');

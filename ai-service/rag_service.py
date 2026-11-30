@@ -10,7 +10,11 @@ from langchain_chroma import Chroma
 
 from langchain_ollama import ChatOllama
 # Store ChromaDB data on D: drive to save C: drive space
-CHROMA_DB_PATH = r"D:\AI-Interviewer-Temp\chroma_db"
+# Configurable ChromaDB storage path
+CHROMA_DB_PATH = os.getenv(
+    "CHROMA_DB_PATH",
+    os.path.join(os.path.dirname(__file__), "chroma_db")
+)
 
 # Ollama embedding model
 EMBEDDING_MODEL = "nomic-embed-text"
