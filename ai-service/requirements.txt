@@ -14,3 +14,4 @@ langchain-text-splitters
 langchain-chroma
 langchain-ollama
 pypdf
+groq
