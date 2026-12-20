@@ -16,6 +16,7 @@ from typing import Optional
 import ollama
 import whisper
 import secrets
+from groq import Groq
 
 from pydub import AudioSegment
 
@@ -30,9 +31,73 @@ from rag_service import rag_service
 
 
 AI_SERVICE_PORT = int(os.getenv("AI_SERVICE_PORT", 8000))
+
+# AI Provider Configuration
+AI_PROVIDER = os.getenv("AI_PROVIDER", "ollama").lower()
+
 OLLAMA_MODEL_NAME = os.getenv("OLLAMA_MODEL_NAME", "qwen2.5:3b")
+
+GROQ_MODEL_NAME = os.getenv("GROQ_MODEL_NAME", "openai/gpt-oss-20b")
+GROQ_API_KEY = os.getenv("GROQ_API_KEY")
+
+groq_client = None
+
+if AI_PROVIDER == "groq":
+    if not GROQ_API_KEY:
+        raise ValueError("GROQ_API_KEY is missing from .env")
+
+    groq_client = Groq(api_key=GROQ_API_KEY)
+
 AI_SERVICE_API_KEY = os.getenv("AI_SERVICE_API_KEY")
 
+def generate_ai_response(
+    prompt,
+    system,
+    temperature=0.2,
+    json_mode=False
+):
+    if AI_PROVIDER == "groq":
+
+        kwargs = {
+            "model": GROQ_MODEL_NAME,
+            "messages": [
+                {"role": "system", "content": system},
+                {"role": "user", "content": prompt}
+            ],
+            "temperature": temperature
+        }
+
+        if json_mode:
+            kwargs["response_format"] = {
+                "type": "json_object"
+            }
+
+        response = groq_client.chat.completions.create(
+            **kwargs
+        )
+
+        return response.choices[0].message.content.strip()
+
+    elif AI_PROVIDER == "ollama":
+
+        kwargs = {
+            "model": OLLAMA_MODEL_NAME,
+            "prompt": prompt,
+            "system": system,
+            "options": {"temperature": temperature}
+        }
+
+        if json_mode:
+            kwargs["format"] = "json"
+
+        response = ollama.generate(**kwargs)
+
+        return response["response"].strip()
+
+    else:
+        raise ValueError(
+            f"Unsupported AI provider: {AI_PROVIDER}"
+        )
 app = FastAPI(
     title="AI Interviewer Microservice",
     version="1.0"
@@ -54,14 +119,17 @@ app.add_middleware(
 # Load Whisper Model
 WHISPER_MODEL = None
 
-try:
-    print("Loading Whisper Model ...")
-    WHISPER_MODEL = whisper.load_model("base.en")
-    print("Whisper Model Loaded Successfully")
+if AI_PROVIDER == "ollama":
+    try:
+        print("Loading Local Whisper Model ...")
+        WHISPER_MODEL = whisper.load_model("base.en")
+        print("Whisper Model Loaded Successfully")
+    except Exception as e:
+        print("Error while loading Whisper Model")
+        print(e)
+else:
+    print("Using Groq Cloud Whisper. Skipping local Whisper loading.")
 
-except Exception as e:
-    print("Error while loading Whisper Model")
-    print(e)
 
 
 # Request and Response Models
@@ -386,14 +454,11 @@ async def generate_questions(
             f"questions for a {request.level} level {request.role}."
         )
 
-        response = ollama.generate(
-            model=OLLAMA_MODEL_NAME,
+        raw_text = generate_ai_response(
             prompt=user_prompt,
             system=system_prompt,
-            options={"temperature": 0.6}
+            temperature=0.6
         )
-
-        raw_text = response["response"].strip()
 
         questions = [
             q.strip()
@@ -403,12 +468,18 @@ async def generate_questions(
 
         return QuestionResponse(
             questions=questions[:request.count],
-            model_used=OLLAMA_MODEL_NAME
+            model_used=(
+                GROQ_MODEL_NAME if AI_PROVIDER == "groq"
+                else OLLAMA_MODEL_NAME
+            )
         )
 
     except Exception as e:
         print(f"Question generation error: {e}")
         traceback.print_exc()
+
+        if isinstance(e, HTTPException):
+            raise e
 
         raise HTTPException(
             status_code=500,
@@ -417,6 +488,7 @@ async def generate_questions(
 
 
 # Audio Transcription API
+
 
 @app.post("/transcribe")
 async def transcribe_audio(
@@ -439,7 +511,65 @@ async def transcribe_audio(
             detail="Unauthorized AI service request."
         )
 
-    temp_audio_path = None
+    try:
+        audio_bytes = await file.read()
+
+        if not audio_bytes:
+            raise HTTPException(
+                status_code=400,
+                detail="Uploaded audio file is empty."
+            )
+
+        if AI_PROVIDER == "groq":
+            transcription = groq_client.audio.transcriptions.create(
+                file=(file.filename or "audio.wav", audio_bytes),
+                model="whisper-large-v3-turbo"
+            )
+
+            text = transcription.text
+
+        elif AI_PROVIDER == "ollama":
+            import tempfile
+
+            suffix = os.path.splitext(file.filename or "audio.wav")[1]
+            with tempfile.NamedTemporaryFile(
+                delete=False,
+                suffix=suffix
+            ) as temp_file:
+                temp_file.write(audio_bytes)
+                temp_audio_path = temp_file.name
+
+            if WHISPER_MODEL is None:
+                raise HTTPException(
+                    status_code=500,
+                    detail="Local Whisper model is unavailable."
+                )
+
+            result = WHISPER_MODEL.transcribe(temp_audio_path)
+            text = result["text"].strip()
+
+            os.remove(temp_audio_path)
+
+        else:
+            raise HTTPException(
+                status_code=500,
+                detail="Unsupported AI provider."
+            )
+
+        return {"transcription": text}
+
+    except HTTPException:
+        raise
+
+    except Exception as e:
+        print(f"Transcription error: {e}")
+        traceback.print_exc()
+
+        raise HTTPException(
+            status_code=500,
+            detail=str(e)
+        )
+
 
 # Evaluate Candidate Answer
 
@@ -504,7 +634,7 @@ async def evaluate(
                 "This is a conceptual oral question. "
                 "Focus purely on the candidate's verbal explanation. "
                 "Ignore any code blocks. "
-                "CRITICAL: If the transcript is empty, nonsense "
+                "CRITICAL: If the = none transcript is empty, nonsense "
                 "(e.g. 'blah blah', 'testing') or irrelevant "
                 "to the question, SCORE 0."
             )
@@ -551,15 +681,12 @@ async def evaluate(
                 f"{rag_context}\n"
             )
 
-        response = ollama.generate(
-            model=OLLAMA_MODEL_NAME,
+        response_text = generate_ai_response(
             prompt=user_prompt,
             system=system_prompt,
-            format="json",
-            options={"temperature": 0.1}
+            temperature=0.1,
+            json_mode=True
         )
-
-        response_text = response["response"].strip()
 
         try:
             evaluation_data = json.loads(response_text)
@@ -742,15 +869,12 @@ async def generate_followup(
             )
 
 
-        response = ollama.generate(
-            model=OLLAMA_MODEL_NAME,
+        response_text = generate_ai_response(
             prompt=user_prompt,
             system=system_prompt,
-            format="json",
-            options={"temperature": 0.2}
+            temperature=0.2,
+            json_mode=True
         )
-
-        response_text = response["response"].strip()
 
         followup_data = json.loads(response_text)
 

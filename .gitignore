@@ -36,3 +36,6 @@ Thumbs.db
 
 # Local test files
 ai-service/rag_test.pdf
+# Local AI service data and secrets
+ai-service/chroma_db/
+ai-service/.env
