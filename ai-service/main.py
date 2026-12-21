@@ -13,12 +13,15 @@ from pydantic import BaseModel
 from dotenv import load_dotenv
 from typing import Optional
 
-import ollama
-import whisper
+
 import secrets
 from groq import Groq
+# Local AI packages (only required for Ollama)
+if os.getenv("AI_PROVIDER", "ollama").lower() == "ollama":
+    import ollama
+    import whisper
+    from pydub import AudioSegment
 
-from pydub import AudioSegment
 
 from fastapi import FastAPI, HTTPException, UploadFile, File, Header, Form
 
@@ -26,7 +29,10 @@ from fastapi import FastAPI, HTTPException, UploadFile, File, Header, Form
 # Load environment variables before importing RAG service
 load_dotenv(dotenv_path=os.path.join(os.path.dirname(__file__), ".env"))
 
-from rag_service import rag_service
+rag_service = None
+
+if os.getenv("AI_PROVIDER", "ollama").lower() == "ollama":
+    from rag_service import rag_service
 # Load environment variables
 
 
@@ -103,6 +109,12 @@ app = FastAPI(
     version="1.0"
 )
 
+@app.get("/health")
+def health_check():
+    return {
+        "status": "healthy",
+        "provider": AI_PROVIDER
+    }
 
 # CORS Configuration
 origins = ["*"]
