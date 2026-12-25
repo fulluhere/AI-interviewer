@@ -426,7 +426,7 @@ const submitAnswer = asyncHandler(async (req, res) => {
     // --- NEW UNIFIED LOGIC ---
     let audioFilePath = null;
     if (req.file) {
-        audioFilePath = path.join(process.cwd(), req.file.path);
+        audioFilePath = req.file.path;
     }
 
     // We no longer error out if one is missing; 
